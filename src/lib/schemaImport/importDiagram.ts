@@ -5,25 +5,19 @@ import { normalizeDiagram } from "@/lib/normalize";
 import { parseSql } from "@/lib/sql/import";
 import type { Diagram, Relationship, Table } from "@/lib/types";
 import type { ImportFormat } from "./format";
+import { parseDiagramJson } from "./parseDiagramJson";
 
 export type ImportResult =
   | { ok: true; diagram: Diagram; summary: string; warning?: { title: string; detail: string } }
   | { ok: false; error: string };
 
 function fromJson(text: string): ImportResult {
-  const parsed = JSON.parse(text) as Partial<Diagram>;
-  if (!Array.isArray(parsed.tables)) return { ok: false, error: "Missing a `tables` array" };
-  const diagram = normalizeDiagram({
-    id: parsed.id ?? newId("dgm"),
-    name: parsed.name ?? "Imported schema",
-    tables: parsed.tables,
-    relationships: parsed.relationships ?? [],
-    shapes: parsed.shapes,
-    createdAt: parsed.createdAt ?? Date.now(),
-    updatedAt: Date.now(),
-  });
-  return { ok: true, diagram, summary: "Imported document" };
+  const parsed = parseDiagramJson(text);
+  if (!parsed.ok) return parsed;
+  return { ok: true, diagram: normalizeDiagram(parsed.diagram), summary: "Imported document" };
 }
+
+const importedTables = (count: number) => `Imported ${count} ${count === 1 ? "table" : "tables"}`;
 
 function laidOut(name: string, tables: Table[], relationships: Relationship[]) {
   const now = Date.now();
@@ -44,7 +38,7 @@ function fromSql(text: string): ImportResult {
   return {
     ok: true,
     diagram: laidOut("Imported from SQL", tables, relationships),
-    summary: `Imported ${tables.length} tables`,
+    summary: importedTables(tables.length),
     warning: warnings.length
       ? { title: `${warnings.length} statement(s) skipped`, detail: warnings[0] }
       : undefined,
@@ -57,7 +51,7 @@ function fromMermaid(text: string): ImportResult {
   return {
     ok: true,
     diagram: laidOut("Imported from Mermaid", tables, relationships),
-    summary: `Imported ${tables.length} tables`,
+    summary: importedTables(tables.length),
     warning: errors.length
       ? { title: `${errors.length} line(s) could not be parsed`, detail: errors[0].message }
       : undefined,

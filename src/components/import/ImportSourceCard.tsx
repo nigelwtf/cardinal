@@ -7,11 +7,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FORMAT_LABELS, IMPORT_FORMATS, type ImportFormat } from "@/lib/schemaImport/format";
+import {
+  FORMAT_LABELS,
+  IMPORT_FORMATS,
+  isImportFormat,
+  type ImportFormat,
+} from "@/lib/schemaImport/format";
 import { cn } from "@/lib/utils";
-
-const isImportFormat = (value: string): value is ImportFormat =>
-  IMPORT_FORMATS.some((format) => format === value);
 
 export function ImportSourceCard({
   title,
@@ -32,7 +34,9 @@ export function ImportSourceCard({
         <FileText className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">{title}</div>
+        <div className="truncate text-sm font-medium" title={title}>
+          {title}
+        </div>
         <div className="text-xs text-muted-foreground">{detail}</div>
       </div>
       <DropdownMenu>

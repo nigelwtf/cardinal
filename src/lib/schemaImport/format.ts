@@ -4,6 +4,9 @@ export type ImportFormat = "mermaid" | "sql" | "json";
 
 export const IMPORT_FORMATS: ImportFormat[] = ["mermaid", "sql", "json"];
 
+export const isImportFormat = (value: string): value is ImportFormat =>
+  IMPORT_FORMATS.some((format) => format === value);
+
 export const FORMAT_LABELS: Record<ImportFormat, string> = {
   mermaid: "Mermaid",
   sql: "SQL DDL",
@@ -17,12 +20,26 @@ const EXTENSION_FORMATS: Record<string, ImportFormat> = {
   ".json": "json",
 };
 
-export const ACCEPTED_EXTENSIONS = Object.keys(EXTENSION_FORMATS).join(",");
+const EXTENSIONS = Object.keys(EXTENSION_FORMATS);
 
-// Order matters: a JSON document can hold `CREATE TABLE` inside a string.
+const spokenList = (items: string[]) =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : items.join("");
+
+/** For a file input's `accept`. */
+export const ACCEPTED_EXTENSIONS = EXTENSIONS.join(",");
+
+/** ".mmd, .mermaid, .sql or .json" */
+export const EXTENSION_NAMES = spokenList(EXTENSIONS);
+
+/** "Mermaid, SQL DDL or Cardinal JSON" */
+export const FORMAT_NAMES = spokenList(IMPORT_FORMATS.map((format) => FORMAT_LABELS[format]));
+
+// Order matters: a JSON document can hold `CREATE TABLE` inside a string. Mermaid must open with
+// `erDiagram`, after optional frontmatter and `%%` comments, so a SQL comment mentioning it
+// doesn't count.
 const CONTENT_SIGNATURES: [ImportFormat, RegExp][] = [
   ["json", /^\s*\{/],
-  ["mermaid", /^\s*erDiagram\b/m],
+  ["mermaid", /^\s*(?:---[\s\S]*?---\s*)?(?:%%[^\n]*\s*)*erDiagram\b/],
   ["sql", /\bcreate\s+table\b/i],
 ];
 

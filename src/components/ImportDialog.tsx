@@ -1,9 +1,11 @@
-import { useState, type ClipboardEvent, type DragEvent } from "react";
+import { useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { toast } from "sonner";
+import { describeSource } from "@/components/import/describeSource";
 import { ImportSourceCard } from "@/components/import/ImportSourceCard";
 import { SchemaDropZone } from "@/components/import/SchemaDropZone";
 import { SourceText } from "@/components/import/SourceText";
+import { useFileDrop } from "@/components/import/useFileDrop";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,12 +15,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { detectFormat, type ImportFormat } from "@/lib/schemaImport/format";
+import { detectFormat, FORMAT_NAMES, type ImportFormat } from "@/lib/schemaImport/format";
 import { importDiagram } from "@/lib/schemaImport/importDiagram";
-import { describeSource, type ImportSource } from "@/lib/schemaImport/ImportSource";
+import type { ImportSource } from "@/lib/schemaImport/ImportSource";
+import { readImportFile } from "@/lib/schemaImport/readImportFile";
 import { useDiagram } from "@/store/useDiagram";
-
-const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
 
 export function ImportDialog({
   open,
@@ -31,34 +32,37 @@ export function ImportDialog({
   const [source, setSource] = useState<ImportSource | null>(null);
   const [formatOverride, setFormatOverride] = useState<ImportFormat | null>(null);
   const [editing, setEditing] = useState(false);
+  const latestRead = useRef(0);
   const { fitView } = useReactFlow();
 
-  const format = formatOverride ?? (source && detectFormat(source));
+  const detectedFormat = useMemo(() => (source ? detectFormat(source) : null), [source]);
+  const format = formatOverride ?? detectedFormat;
+  const description = useMemo(() => (source ? describeSource(source) : null), [source]);
 
-  const load = (next: ImportSource) => {
+  const show = (next: ImportSource | null) => {
+    latestRead.current += 1;
     setSource(next);
     setFormatOverride(null);
-    setEditing(next.origin === "paste");
+    setEditing(next?.origin === "paste");
   };
 
-  const loadFile = async (file: File) =>
-    load({ origin: "file", fileName: file.name, bytes: file.size, text: await file.text() });
+  // Reads finish out of order when files are dropped in quick succession; only the last one shows.
+  const loadFile = async (file: File) => {
+    const read = ++latestRead.current;
+    const result = await readImportFile(file);
+    if (read !== latestRead.current) return;
+    if (result.ok) show(result.source);
+    else toast.error(result.error);
+  };
+
+  // A drop anywhere on the dialog loads the file, replacing any loaded source.
+  const fileDrop = useFileDrop((file) => void loadFile(file));
 
   const pasteIntoEmpty = (event: ClipboardEvent) => {
     const text = event.clipboardData.getData("text");
     if (source || !text) return;
     event.preventDefault();
-    load({ origin: "paste", text });
-  };
-
-  // The drop zone handles its own drops. This catches the rest, so a near miss or a drop onto a
-  // loaded file replaces the source instead of the browser opening the file in the tab. Text
-  // dragged inside the editor is left to the browser.
-  const dropAnywhere = (event: DragEvent) => {
-    if (event.defaultPrevented || !carriesFiles(event)) return;
-    event.preventDefault();
-    const file = event.dataTransfer.files[0];
-    if (file) void loadFile(file);
+    show({ origin: "paste", text });
   };
 
   const handleImport = () => {
@@ -70,7 +74,7 @@ export function ImportDialog({
     }
     replaceDiagram(result.diagram);
     onOpenChange(false);
-    setSource(null);
+    show(null);
     toast.success(result.summary);
     if (result.warning) toast.warning(result.warning.title, { description: result.warning.detail });
     setTimeout(() => fitView({ padding: 0.2, duration: 400 }), 50);
@@ -81,20 +85,19 @@ export function ImportDialog({
       <DialogContent
         className="grid-cols-[minmax(0,1fr)] sm:max-w-xl"
         onPaste={pasteIntoEmpty}
-        onDragOver={(event) => carriesFiles(event) && event.preventDefault()}
-        onDrop={dropAnywhere}
+        {...fileDrop.handlers}
       >
         <DialogHeader>
           <DialogTitle>Import schema</DialogTitle>
-          <DialogDescription>Mermaid, SQL DDL or Cardinal JSON.</DialogDescription>
+          <DialogDescription>{FORMAT_NAMES}.</DialogDescription>
         </DialogHeader>
-        {source ? (
+        {source && description ? (
           <>
             <ImportSourceCard
-              {...describeSource(source)}
+              {...description}
               format={format}
               onFormatChange={setFormatOverride}
-              onRemove={() => setSource(null)}
+              onRemove={() => show(null)}
             />
             <SourceText
               text={source.text}
@@ -105,8 +108,9 @@ export function ImportDialog({
           </>
         ) : (
           <SchemaDropZone
+            dragging={fileDrop.dragging}
             onFile={(file) => void loadFile(file)}
-            onPasteText={() => load({ origin: "paste", text: "" })}
+            onPasteText={() => show({ origin: "paste", text: "" })}
           />
         )}
         <DialogFooter className="sm:items-center">

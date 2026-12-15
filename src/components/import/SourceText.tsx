@@ -1,9 +1,16 @@
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { FORMAT_NAMES } from "@/lib/schemaImport/format";
 
-const PREVIEW_LINES = 12;
+const PREVIEW_LINES = 8;
+// A minified file is one huge line; the preview only needs enough to recognise it.
+const PREVIEW_LINE_LENGTH = 300;
 
-const firstLines = (text: string) => text.split("\n", PREVIEW_LINES).join("\n");
+const firstLines = (text: string) =>
+  text
+    .split("\n", PREVIEW_LINES)
+    .map((line) => line.replace(/\r$/, "").slice(0, PREVIEW_LINE_LENGTH))
+    .join("\n");
 
 export function SourceText({
   text,
@@ -24,7 +31,8 @@ export function SourceText({
         onChange={(event) => onChange(event.target.value)}
         spellCheck={false}
         wrap="off"
-        placeholder="Paste Mermaid, SQL or Cardinal JSON"
+        aria-label="Schema source"
+        placeholder={`Paste ${FORMAT_NAMES}`}
         className="h-56 resize-none field-sizing-fixed font-mono md:text-xs"
       />
     );
@@ -37,7 +45,7 @@ export function SourceText({
           Edit text
         </Button>
       </div>
-      <pre className="h-40 overflow-auto rounded-lg border bg-muted/30 px-2.5 py-2 font-mono text-xs leading-relaxed text-muted-foreground">
+      <pre className="max-h-48 overflow-auto rounded-lg border bg-muted/30 px-2.5 py-2 font-mono text-xs leading-relaxed text-muted-foreground">
         {firstLines(text)}
       </pre>
     </div>

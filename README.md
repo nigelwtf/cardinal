@@ -83,7 +83,7 @@ src/
     canvas/           React Flow nodes, edge, orthogonal router, crow's-foot markers, tool rail
     canvas/shapes/    one folder of leaves per drawable kind
     panels/           explorer, inspector, code panel
-    import/           import dialog leaves: drop zone, source card, source text
+    import/           import dialog parts: drop zone, source card, source text, file-drop hook
 ```
 
 GLHF
