@@ -59,7 +59,7 @@ export function LibraryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Library</DialogTitle>
           <DialogDescription>Everything is stored locally in IndexedDB.</DialogDescription>

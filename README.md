@@ -73,6 +73,7 @@ src/
     shapes/           per-kind shape definitions and rectangle geometry
     mermaid/          tokens, serializer, parser + reconciler
     sql/              DDL export (3 dialects) and DDL import
+    schemaImport/     import formats: detection from file name or content, parse to a diagram
     layout.ts         dagre auto layout + node sizing
     normalize.ts      forward-migration for documents saved by older builds
     persistence.ts    IndexedDB document store
@@ -82,6 +83,7 @@ src/
     canvas/           React Flow nodes, edge, orthogonal router, crow's-foot markers, tool rail
     canvas/shapes/    one folder of leaves per drawable kind
     panels/           explorer, inspector, code panel
+    import/           import dialog leaves: drop zone, source card, source text
 ```
 
 GLHF
