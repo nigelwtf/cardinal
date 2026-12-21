@@ -1,6 +1,11 @@
-import { useState } from "react";
+import { useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { toast } from "sonner";
+import { describeSource } from "@/components/import/describeSource";
+import { ImportSourceCard } from "@/components/import/ImportSourceCard";
+import { SchemaDropZone } from "@/components/import/SchemaDropZone";
+import { SourceText } from "@/components/import/SourceText";
+import { useFileDrop } from "@/components/import/useFileDrop";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,22 +15,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import { newId } from "@/lib/id";
-import { autoLayout } from "@/lib/layout";
-import { parseMermaid } from "@/lib/mermaid/parse";
-import { normalizeDiagram } from "@/lib/normalize";
-import { parseSql } from "@/lib/sql/import";
-import type { Diagram } from "@/lib/types";
+import { detectFormat, FORMAT_NAMES, type ImportFormat } from "@/lib/schemaImport/format";
+import { importDiagram } from "@/lib/schemaImport/importDiagram";
+import type { ImportSource } from "@/lib/schemaImport/ImportSource";
+import { readImportFile } from "@/lib/schemaImport/readImportFile";
 import { useDiagram } from "@/store/useDiagram";
-
-const PLACEHOLDERS: Record<string, string> = {
-  mermaid:
-    "erDiagram\n    CREW_MEMBER ||--o{ DELIVERY : performs\n    CREW_MEMBER {\n        uuid id PK\n        string name\n    }",
-  sql: "CREATE TABLE crew_member (\n  id uuid PRIMARY KEY,\n  name text NOT NULL\n);",
-  json: '{ "name": "My schema", "tables": [], "relationships": [] }',
-};
 
 export function ImportDialog({
   open,
@@ -35,100 +29,98 @@ export function ImportDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const replaceDiagram = useDiagram((s) => s.replaceDiagram);
-  const [tab, setTab] = useState("mermaid");
-  const [text, setText] = useState("");
+  const [source, setSource] = useState<ImportSource | null>(null);
+  const [formatOverride, setFormatOverride] = useState<ImportFormat | null>(null);
+  const [editing, setEditing] = useState(false);
+  const latestRead = useRef(0);
   const { fitView } = useReactFlow();
 
-  const commit = (diagram: Diagram, message: string) => {
-    replaceDiagram(diagram);
-    onOpenChange(false);
-    setText("");
-    toast.success(message);
-    setTimeout(() => fitView({ padding: 0.2, duration: 400 }), 50);
+  const detectedFormat = useMemo(() => (source ? detectFormat(source) : null), [source]);
+  const format = formatOverride ?? detectedFormat;
+  const description = useMemo(() => (source ? describeSource(source) : null), [source]);
+
+  const show = (next: ImportSource | null) => {
+    latestRead.current += 1;
+    setSource(next);
+    setFormatOverride(null);
+    setEditing(next?.origin === "paste");
+  };
+
+  // Reads finish out of order when files are dropped in quick succession; only the last one shows.
+  const loadFile = async (file: File) => {
+    const read = ++latestRead.current;
+    const result = await readImportFile(file);
+    if (read !== latestRead.current) return;
+    if (result.ok) show(result.source);
+    else toast.error(result.error);
+  };
+
+  // A drop anywhere on the dialog loads the file, replacing any loaded source.
+  const fileDrop = useFileDrop((file) => void loadFile(file));
+
+  const pasteIntoEmpty = (event: ClipboardEvent) => {
+    const text = event.clipboardData.getData("text");
+    if (source || !text) return;
+    event.preventDefault();
+    show({ origin: "paste", text });
   };
 
   const handleImport = () => {
-    if (!text.trim()) return;
-    try {
-      if (tab === "json") {
-        const parsed = JSON.parse(text) as Partial<Diagram>;
-        if (!Array.isArray(parsed.tables)) throw new Error("Missing a `tables` array");
-        commit(
-          normalizeDiagram({
-            id: parsed.id ?? newId("dgm"),
-            name: parsed.name ?? "Imported schema",
-            tables: parsed.tables,
-            relationships: parsed.relationships ?? [],
-            shapes: parsed.shapes,
-            createdAt: parsed.createdAt ?? Date.now(),
-            updatedAt: Date.now(),
-          }),
-          "Imported document",
-        );
-        return;
-      }
-
-      const base = {
-        id: newId("dgm"),
-        name: tab === "sql" ? "Imported from SQL" : "Imported from Mermaid",
-        shapes: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-
-      if (tab === "sql") {
-        const { tables, relationships, warnings } = parseSql(text);
-        if (!tables.length) throw new Error("No CREATE TABLE statements found");
-        commit(autoLayout({ ...base, tables, relationships }), `Imported ${tables.length} tables`);
-        if (warnings.length)
-          toast.warning(`${warnings.length} statement(s) skipped`, { description: warnings[0] });
-        return;
-      }
-
-      const { tables, relationships, errors } = parseMermaid(text);
-      if (!tables.length) throw new Error("No entities found in that Mermaid source");
-      commit(autoLayout({ ...base, tables, relationships }), `Imported ${tables.length} tables`);
-      if (errors.length)
-        toast.warning(`${errors.length} line(s) could not be parsed`, {
-          description: errors[0].message,
-        });
-    } catch (error) {
-      toast.error("Import failed", {
-        description: error instanceof Error ? error.message : String(error),
-      });
+    if (!source || !format) return;
+    const result = importDiagram(format, source.text);
+    if (!result.ok) {
+      toast.error("Import failed", { description: result.error });
+      return;
     }
+    replaceDiagram(result.diagram);
+    onOpenChange(false);
+    show(null);
+    toast.success(result.summary);
+    if (result.warning) toast.warning(result.warning.title, { description: result.warning.detail });
+    setTimeout(() => fitView({ padding: 0.2, duration: 400 }), 50);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent
+        className="grid-cols-[minmax(0,1fr)] sm:max-w-xl"
+        onPaste={pasteIntoEmpty}
+        {...fileDrop.handlers}
+      >
         <DialogHeader>
           <DialogTitle>Import schema</DialogTitle>
-          <DialogDescription>This replaces the diagram currently on the canvas.</DialogDescription>
+          <DialogDescription>{FORMAT_NAMES}.</DialogDescription>
         </DialogHeader>
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList>
-            <TabsTrigger value="mermaid">Mermaid</TabsTrigger>
-            <TabsTrigger value="sql">SQL DDL</TabsTrigger>
-            <TabsTrigger value="json">Cardinal JSON</TabsTrigger>
-          </TabsList>
-          {["mermaid", "sql", "json"].map((key) => (
-            <TabsContent key={key} value={key}>
-              <Textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                spellCheck={false}
-                placeholder={PLACEHOLDERS[key]}
-                className="h-72 resize-none font-mono text-[11px]"
-              />
-            </TabsContent>
-          ))}
-        </Tabs>
-        <DialogFooter>
+        {source && description ? (
+          <>
+            <ImportSourceCard
+              {...description}
+              format={format}
+              onFormatChange={setFormatOverride}
+              onRemove={() => show(null)}
+            />
+            <SourceText
+              text={source.text}
+              editing={editing}
+              onEdit={() => setEditing(true)}
+              onChange={(text) => setSource({ ...source, text })}
+            />
+          </>
+        ) : (
+          <SchemaDropZone
+            dragging={fileDrop.dragging}
+            onFile={(file) => void loadFile(file)}
+            onPasteText={() => show({ origin: "paste", text: "" })}
+          />
+        )}
+        <DialogFooter className="sm:items-center">
+          <span className="text-xs text-muted-foreground sm:mr-auto">
+            Replaces the diagram on the canvas.
+          </span>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleImport} disabled={!text.trim()}>
+          <Button onClick={handleImport} disabled={!format || !source?.text.trim()}>
             Import
           </Button>
         </DialogFooter>
